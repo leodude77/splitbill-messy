@@ -1,6 +1,5 @@
 import re
 
-
 _RUPEE_AMOUNT = re.compile(r"^[0-9]+\.[0-9]{2}$")
 
 
