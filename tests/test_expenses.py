@@ -1,7 +1,9 @@
 import os
 
+import pytest
 from fastapi.testclient import TestClient
 
+from app.currency_utils import to_float
 from app.main import create_app
 
 
@@ -16,3 +18,100 @@ def test_stores_an_expense(tmp_path, monkeypatch):
     )
     assert response.status_code == 201
     assert response.json()["payer"] == "Asha"
+
+
+def test_splits_rupees_across_participants_in_reversed_extra_order(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPLITBILL_DB", os.path.join(tmp_path, "test.db"))
+    client = TestClient(create_app())
+    created = client.post(
+        "/groups",
+        json={"name": "Dinner", "participants": ["Dev", "Rhea", "Asha"]},
+    )
+
+    response = client.post(
+        f"/groups/{created.json()['id']}/expenses",
+        json={
+            "payer": "Asha",
+            "amount": "100.00",
+            "description": "Dinner",
+            "participants": ["Dev", "Rhea", "Asha"],
+        },
+    )
+
+    assert response.status_code == 201
+    settlement = client.get(f"/groups/{created.json()['id']}/settlement")
+    assert settlement.status_code == 200
+    assert settlement.json()["transfers"] == [
+        {"from": "Dev", "to": "Asha", "amount": "34.00"},
+        {"from": "Rhea", "to": "Asha", "amount": "33.00"},
+    ]
+
+
+@pytest.mark.parametrize(
+    "value",
+    ["bad", "100", "100.0", "100.001", "100.50", "0.01", "-1.00", 100],
+)
+def test_rejects_malformed_rupee_strings(value):
+    with pytest.raises(ValueError):
+        to_float(value)
+
+
+def test_accepts_exact_rupee_string():
+    assert to_float("100.00") == 100.00
+
+
+def test_rejects_bad_expense_requests(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPLITBILL_DB", os.path.join(tmp_path, "test.db"))
+    client = TestClient(create_app())
+    created = client.post("/groups", json={"name": "Trip", "participants": ["Asha", "Dev"]})
+    group_id = created.json()["id"]
+
+    assert client.post(
+        f"/groups/{group_id}/expenses",
+        json={"payer": "Nobody", "amount": "50.00", "description": "cab"},
+    ).status_code in (400, 422)
+    assert client.post(
+        f"/groups/{group_id}/expenses",
+        json={"payer": "Asha", "amount": "50", "description": "cab"},
+    ).status_code in (400, 422)
+    assert client.post(
+        f"/groups/{group_id}/expenses",
+        json={"payer": "Asha", "amount": "50.50", "description": "cab"},
+    ).status_code in (400, 422)
+
+
+def test_omitted_participants_uses_group_order(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPLITBILL_DB", os.path.join(tmp_path, "test.db"))
+    client = TestClient(create_app())
+    created = client.post(
+        "/groups",
+        json={"name": "Trip", "participants": ["Dev", "Rhea", "Asha"]},
+    )
+    group_id = created.json()["id"]
+
+    response = client.post(
+        f"/groups/{group_id}/expenses",
+        json={"payer": "Asha", "amount": "100.00", "description": "shared"},
+    )
+
+    assert response.status_code == 201
+    settlement = client.get(f"/groups/{group_id}/settlement").json()
+    assert settlement["transfers"] == [
+        {"from": "Dev", "to": "Asha", "amount": "34.00"},
+        {"from": "Rhea", "to": "Asha", "amount": "33.00"},
+    ]
+
+
+def test_self_payment_creates_no_transfer(tmp_path, monkeypatch):
+    monkeypatch.setenv("SPLITBILL_DB", os.path.join(tmp_path, "test.db"))
+    client = TestClient(create_app())
+    created = client.post("/groups", json={"name": "Trip", "participants": ["Asha"]})
+    group_id = created.json()["id"]
+
+    response = client.post(
+        f"/groups/{group_id}/expenses",
+        json={"payer": "Asha", "amount": "20.00", "description": "personal", "participants": ["Asha"]},
+    )
+
+    assert response.status_code == 201
+    assert client.get(f"/groups/{group_id}/settlement").json()["transfers"] == []

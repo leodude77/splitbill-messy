@@ -6,20 +6,25 @@ def balances_for(expenses, members):
     for expense in expenses:
         amount = round_rupees(expense["amount"])
         participants = expense["participants"] or list(members)
-        share = round(amount / len(participants), 2)
+        whole_rupees = int(amount)
+        base_share, leftover = divmod(whole_rupees, len(participants))
         balances[expense["payer"]] = round(balances[expense["payer"]] + amount, 2)
-        for person in participants:
+        for index, person in enumerate(participants):
+            share = base_share + (1 if index < leftover else 0)
             balances[person] = round(balances[person] - share, 2)
     return balances
 
 
 def settle(expenses, members):
     balances = balances_for(expenses, members)
+    member_order = {name: index for index, name in enumerate(members)}
     debtors = sorted(
-        ((round(-amount, 2), name) for name, amount in balances.items() if amount < -0.001)
+        ((round(-amount, 2), name) for name, amount in balances.items() if amount < -0.001),
+        key=lambda item: member_order[item[1]],
     )
     creditors = sorted(
-        ((round(amount, 2), name) for name, amount in balances.items() if amount > 0.001)
+        ((round(amount, 2), name) for name, amount in balances.items() if amount > 0.001),
+        key=lambda item: member_order[item[1]],
     )
     transfers = []
     i = 0

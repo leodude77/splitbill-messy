@@ -1,7 +1,18 @@
+import re
+
+
+_RUPEE_AMOUNT = re.compile(r"^[0-9]+\.[0-9]{2}$")
+
+
 def to_float(value):
-    if isinstance(value, str):
-        value = value.strip().replace("Rs", "").replace("₹", "")
-    return float(value)
+    if not isinstance(value, str) or not _RUPEE_AMOUNT.fullmatch(value):
+        raise ValueError("amount")
+    if not value.endswith(".00"):
+        raise ValueError("amount")
+    amount = float(value)
+    if amount <= 0:
+        raise ValueError("amount")
+    return amount
 
 
 def round_rupees(value):
